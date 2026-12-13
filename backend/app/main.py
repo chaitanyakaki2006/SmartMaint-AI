@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.assistant import answer_operations_question
 from app.data import dependencies, inventory, machines, maintenance_events, make_sensor_history
+from app.demo import get_guided_demo_flow
 from app.forecasting import get_all_forecasts
 from app.graph import build_dependency_graph, get_downstream_ids, get_upstream_ids
 from app.maintenance import compute_maintenance_schedule
@@ -21,7 +22,12 @@ from app.models import (
     train_demand_model,
     train_failure_model_with_evaluation,
 )
-from app.simulator import simulate_failure
+from app.recovery import generate_recovery_plan
+from app.simulator import (
+    compare_preventive_vs_reactive,
+    simulate_failure,
+    simulate_multi_machine_failure,
+)
 
 app = FastAPI(title="SmartMaint AI API", version="0.3.0")
 app.add_middleware(
@@ -47,6 +53,31 @@ class AssistantQuery(BaseModel):
     question: str = Field(..., min_length=2, max_length=500)
 
 
+class FailureSpec(BaseModel):
+    machine_id: str
+    downtime_hours: float = Field(default=8.0, gt=0, le=168)
+
+
+class MultiScenarioRequest(BaseModel):
+    failures: list[FailureSpec] = Field(..., min_length=1)
+    stock_overrides: Optional[dict[str, int]] = None
+
+
+class NamedScenario(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    failures: list[FailureSpec] = Field(..., min_length=1)
+    stock_overrides: Optional[dict[str, int]] = None
+
+
+class CompareScenariosRequest(BaseModel):
+    scenarios: list[NamedScenario] = Field(..., min_length=2, max_length=5)
+
+
+class StrategyRequest(BaseModel):
+    machine_id: str
+    reactive_downtime_hours: float = Field(default=8.0, gt=0, le=168)
+
+
 def _enrich_machines():
     graph = build_dependency_graph(machines, dependencies)
     enriched = []
@@ -65,6 +96,7 @@ def _enrich_machines():
                 ),
                 "upstream_ids": get_upstream_ids(graph, m["machine_id"]),
                 "downstream_ids": get_downstream_ids(graph, m["machine_id"]),
+                "utilization_pct": round(min(97.0, 52.0 + m["units_per_hour"] * 0.85 + m["operating_hours"] / 120.0), 1),
                 "required_part": part,
             }
         )
@@ -304,3 +336,60 @@ def export_report_csv(report_type: str):
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=smartmaint_{report_type}_report.csv"},
     )
+
+
+@app.post("/api/simulate/multi")
+def simulate_multi(payload: MultiScenarioRequest):
+    known_ids = {m["machine_id"] for m in machines}
+    for f in payload.failures:
+        if f.machine_id not in known_ids:
+            raise HTTPException(status_code=404, detail=f"Unknown machine_id: {f.machine_id}")
+    return simulate_multi_machine_failure(
+        failures=[f.model_dump() for f in payload.failures],
+        inventory=inventory,
+        stock_overrides=payload.stock_overrides,
+    )
+
+
+@app.post("/api/scenarios/compare")
+def compare_what_if_scenarios(payload: CompareScenariosRequest):
+    known_ids = {m["machine_id"] for m in machines}
+    results = []
+    for sc in payload.scenarios:
+        for f in sc.failures:
+            if f.machine_id not in known_ids:
+                raise HTTPException(status_code=404, detail=f"Unknown machine_id: {f.machine_id}")
+        sim = simulate_multi_machine_failure(
+            failures=[f.model_dump() for f in sc.failures],
+            inventory=inventory,
+            stock_overrides=sc.stock_overrides,
+        )
+        results.append({"name": sc.name, **sim})
+    return {
+        "scenarios": results,
+        "note": "All scenario metrics are computed by the backend directed dependency simulation engine.",
+    }
+
+
+@app.post("/api/strategy/compare")
+def compare_maintenance_strategy(payload: StrategyRequest):
+    machine = next((m for m in machines if m["machine_id"] == payload.machine_id), None)
+    if not machine:
+        raise HTTPException(status_code=404, detail=f"Unknown machine_id: {payload.machine_id}")
+    return compare_preventive_vs_reactive(
+        machine=machine,
+        inventory=inventory,
+        reactive_downtime_hours=payload.reactive_downtime_hours,
+    )
+
+
+@app.get("/api/recovery/recommendations")
+def get_recovery_recommendations(machine_id: Optional[str] = None, downtime_hours: float = 8.0):
+    if machine_id is not None and not any(m["machine_id"] == machine_id for m in machines):
+        raise HTTPException(status_code=404, detail=f"Unknown machine_id: {machine_id}")
+    return generate_recovery_plan(failure_model, target_machine_id=machine_id, downtime_hours=downtime_hours)
+
+
+@app.get("/api/demo/guided")
+def get_guided_demo():
+    return get_guided_demo_flow(failure_model, _enrich_machines)

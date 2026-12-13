@@ -1,0 +1,13 @@
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Frontend dependencies and build
+node_modules/
+dist/
+
+# Environment variables
+.env
+.venv/
+venv/

@@ -35,6 +35,7 @@ export interface Machine {
   health_status: 'Critical' | 'Warning' | 'Healthy';
   upstream_ids: string[];
   downstream_ids: string[];
+  utilization_pct?: number;
   required_part: InventoryItem | null;
 }
 
@@ -302,5 +303,105 @@ export interface AnalyticsResponse {
     weekly_capacity_hours: number;
     immediate_tasks: number;
   };
+  note: string;
+}
+
+export interface MultiSimulationResult {
+  name?: string;
+  failed_machine_ids: string[];
+  disrupted_machines: {
+    machine_id: string;
+    name: string;
+    line: string;
+    stage: string;
+    impact_type: 'Direct Failure' | 'Downstream Cascade';
+    effective_downtime_hours: number;
+    estimated_units_lost: number;
+  }[];
+  downstream_affected_count: number;
+  disrupted_stages: string[];
+  direct_units_lost: number;
+  cascade_units_lost: number;
+  total_units_lost: number;
+  max_direct_downtime_hours: number;
+  estimated_recovery_hours: number;
+  spare_parts_summary: {
+    part_id: string;
+    part_name: string;
+    required_qty: number;
+    available_stock: number;
+    shortage_qty: number;
+  }[];
+  total_part_shortage: number;
+  recommended_actions: string[];
+}
+
+export interface StrategyComparisonResponse {
+  machine_id: string;
+  machine_name: string;
+  line: string;
+  preventive: {
+    planned_downtime_hours: number;
+    downstream_disrupted_count: number;
+    estimated_units_lost: number;
+    spare_parts_used: number;
+    parts_cost_usd: number;
+    labor_cost_usd: number;
+    production_loss_cost_usd: number;
+    estimated_total_cost_usd: number;
+  };
+  reactive: {
+    emergency_downtime_hours: number;
+    downstream_disrupted_count: number;
+    estimated_units_lost: number;
+    spare_parts_used: number;
+    parts_shortage: number;
+    parts_cost_usd: number;
+    labor_cost_usd: number;
+    production_loss_cost_usd: number;
+    estimated_total_cost_usd: number;
+  };
+  comparison: {
+    estimated_cost_savings_usd: number;
+    downtime_saved_hours: number;
+    production_units_saved: number;
+    cost_reduction_pct: number;
+  };
+  assumptions: string[];
+}
+
+export interface RecoveryRecommendation {
+  rank: number;
+  category: string;
+  action_title: string;
+  target_machine_id: string;
+  priority_level: string;
+  why_selected: string;
+  expected_impact: string;
+  estimated_downtime_reduction_hours: number;
+}
+
+export interface RecoveryResponse {
+  focus_machine_id: string;
+  focus_machine_name: string;
+  simulated_downtime_hours: number;
+  recommendations: RecoveryRecommendation[];
+  note: string;
+}
+
+export interface DemoStep {
+  step: number;
+  title: string;
+  phase_tag: string;
+  visual_state: 'normal' | 'warning' | 'failure' | 'cascade' | 'recovering' | 'recovered';
+  highlighted_machines: string[];
+  narrative: string;
+  metrics: { label: string; value: string }[];
+}
+
+export interface GuidedDemoResponse {
+  primary_machine_id: string;
+  total_steps: number;
+  steps: DemoStep[];
   note: string;
 }

@@ -7,9 +7,13 @@ import {
   CalendarClock,
   Cpu,
   FlaskConical,
+  GitCompare,
   LayoutDashboard,
+  LifeBuoy,
   Package,
+  Presentation,
   RefreshCw,
+  Scale,
   ShieldAlert,
   TrendingUp,
 } from 'lucide-react';
@@ -18,6 +22,10 @@ export type NavTab =
   | 'overview'
   | 'twin'
   | 'simulator'
+  | 'strategy'
+  | 'scenarios'
+  | 'recovery'
+  | 'demo'
   | 'inventory'
   | 'ml'
   | 'forecast'
@@ -37,8 +45,12 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: NavTab; label: string; subtitle: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Executive Overview', subtitle: 'Plant KPIs & Alerts', icon: LayoutDashboard },
-  { id: 'twin', label: 'Factory Digital Twin', subtitle: '2D SVG Line Topology', icon: Cpu },
+  { id: 'twin', label: 'Advanced Digital Twin', subtitle: 'Animated Flow & States', icon: Cpu },
   { id: 'simulator', label: 'What-If Simulator', subtitle: 'Breakdown & Cascade', icon: FlaskConical },
+  { id: 'strategy', label: 'Maintenance Strategy', subtitle: 'Preventive vs. Reactive', icon: Scale },
+  { id: 'scenarios', label: 'Scenario Comparison', subtitle: 'Multi-Failure Matrix', icon: GitCompare },
+  { id: 'recovery', label: 'Recovery Intelligence', subtitle: 'Ranked Action Engine', icon: LifeBuoy },
+  { id: 'demo', label: 'Demo Mode', subtitle: '9-Step Judge Walkthrough', icon: Presentation },
   { id: 'ml', label: 'ML Insights', subtitle: 'Metrics & SHAP Values', icon: BrainCircuit },
   { id: 'forecast', label: 'Demand Forecasting', subtitle: '7/15/30d & Reorder', icon: TrendingUp },
   { id: 'maintenance', label: 'Maintenance Planner', subtitle: 'Explainable Priorities', icon: CalendarClock },

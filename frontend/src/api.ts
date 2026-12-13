@@ -3,11 +3,15 @@ import type {
   AssistantResponse,
   DashboardResponse,
   ForecastsResponse,
+  GuidedDemoResponse,
   InventoryItem,
   MLInsightsResponse,
   MaintenanceScheduleResponse,
+  MultiSimulationResult,
+  RecoveryResponse,
   SimulationRequest,
   SimulationResponse,
+  StrategyComparisonResponse,
   TwinResponse,
 } from './types';
 
@@ -56,4 +60,23 @@ export const api = {
       body: JSON.stringify({ question }),
     }),
   getAnalytics: () => request<AnalyticsResponse>('/analytics'),
+  compareScenarios: (
+    scenarios: { name: string; failures: { machine_id: string; downtime_hours: number }[] }[]
+  ) =>
+    request<{ scenarios: MultiSimulationResult[]; note: string }>('/scenarios/compare', {
+      method: 'POST',
+      body: JSON.stringify({ scenarios }),
+    }),
+  compareStrategy: (machine_id: string, reactive_downtime_hours: number) =>
+    request<StrategyComparisonResponse>('/strategy/compare', {
+      method: 'POST',
+      body: JSON.stringify({ machine_id, reactive_downtime_hours }),
+    }),
+  getRecoveryRecommendations: (machine_id?: string, downtime_hours = 8) =>
+    request<RecoveryResponse>(
+      `/recovery/recommendations?downtime_hours=${downtime_hours}${
+        machine_id ? `&machine_id=${encodeURIComponent(machine_id)}` : ''
+      }`
+    ),
+  getGuidedDemo: () => request<GuidedDemoResponse>('/demo/guided'),
 };

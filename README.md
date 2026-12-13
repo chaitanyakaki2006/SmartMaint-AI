@@ -1,6 +1,6 @@
-# SmartMaint AI — Phase 1
+# SmartMaint AI — Intelligent Digital Twin & Decision Intelligence
 
-An industrial digital twin and what-if breakdown simulator built with **FastAPI**, **Scikit-learn**, **NetworkX**, **React**, **TypeScript**, **Tailwind CSS**, and **Recharts**.
+An industrial digital twin, predictive maintenance, spare-parts optimization, and decision-intelligence platform built with **FastAPI**, **Scikit-learn**, **SHAP**, **NetworkX**, **React**, **TypeScript**, **Tailwind CSS**, and **Recharts**.
 
 ## Run Backend (Windows PowerShell)
 ```powershell
@@ -29,10 +29,15 @@ cd frontend
 npm run build
 ```
 
-## Phase 1 Capabilities
-- **Executive Command Center**: Real-time plant KPIs, critical machine alerts, inventory shortage indicators, and recent maintenance events.
-- **Interactive 2D SVG Digital Twin**: Two production lines (`Line A` and `Line B`) with directed dependency edges, WIP buffer hours, and clickable machine telemetry inspection (`M-101` through `M-104`).
-- **What-If Breakdown Simulator**: Simulates failure day, downtime duration, and spare-part stock overrides; computes direct + downstream cascade losses, disrupted stages, and before-vs-after output comparisons.
+## Implemented Capabilities (Phases 1–3)
+- **Phase 1 (Core Digital Twin & Simulator)**: Executive Command Center, 2D SVG Factory Digital Twin with directed dependency propagation and WIP buffers, What-If Breakdown Simulator, and Spare-Parts Inventory Matrix.
+- **Phase 2 (Intelligence Layer)**: Held-out Random Forest evaluation (Precision, Recall, F1, ROC-AUC, Confusion Matrix) + SHAP local explanations, 7/15/30-day Spare-Parts Demand Forecasting (Baseline vs. ML MAE comparison), Explainable Maintenance Priority Planner, Grounded AI Operations Assistant, and Analytics with CSV exports.
+- **Phase 3 (Advanced Digital Twin & Decision Intelligence)**:
+  - **Advanced Animated Digital Twin**: Live material flow particles, `Healthy / Warning / Critical / Offline / Recovering` visual states, utilization %, and failure-propagation / recovery-transition modes.
+  - **Preventive vs. Reactive Maintenance Simulator**: Planned vs. emergency downtime, production impact, spare-parts usage, and illustrative cost savings.
+  - **Multi-Scenario What-If Comparison**: Side-by-side single and simultaneous multi-machine failure simulation.
+  - **Intelligent Recovery Recommendation Engine**: Ranked recovery actions with transparent selection rationale and expected impact.
+  - **Hackathon Guided Demo Mode**: 9-step interactive judge walkthrough centered on `M-103` Assembly Robot backed by live API outputs.
 
 ## Important Limitations
-This is a hackathon demonstration using deterministic synthetic data (`seed=7`). Failure risk scores come from a `RandomForestClassifier` trained on synthetic rules and are not calibrated real-world probabilities or an operational safety system.
+This is a hackathon demonstration using deterministic synthetic data (`seed=7`, `seed=19`, `seed=23`). Failure risk scores, forecasted demand, and preventive-vs-reactive cost estimates are illustrative outputs from synthetic rules and are not industrially validated or an operational safety system.

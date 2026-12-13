@@ -4,11 +4,15 @@ import { api } from './api';
 import { AIAssistant } from './components/AIAssistant';
 import { AnalyticsReports } from './components/AnalyticsReports';
 import { DemandForecasting } from './components/DemandForecasting';
+import { DemoMode } from './components/DemoMode';
 import { DigitalTwin } from './components/DigitalTwin';
 import { ExecutiveDashboard } from './components/ExecutiveDashboard';
 import { InventoryPanel } from './components/InventoryPanel';
 import { MaintenancePlanner } from './components/MaintenancePlanner';
+import { MaintenanceStrategy } from './components/MaintenanceStrategy';
 import { MLInsights } from './components/MLInsights';
+import { RecoveryIntelligence } from './components/RecoveryIntelligence';
+import { ScenarioComparison } from './components/ScenarioComparison';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { WhatIfSimulator } from './components/WhatIfSimulator';
 import type { DashboardResponse, InventoryItem, TwinResponse } from './types';
@@ -77,6 +81,22 @@ export function App() {
     simulator: {
       title: 'What-If Breakdown Simulator',
       subtitle: 'Simulate machine outages, buffer absorption, and inventory gaps',
+    },
+    strategy: {
+      title: 'Preventive vs. Reactive Maintenance Strategy',
+      subtitle: 'Compare planned maintenance ROI against unplanned breakdown costs',
+    },
+    scenarios: {
+      title: 'Multi-Scenario What-If Comparison',
+      subtitle: 'Side-by-side single and simultaneous multi-machine failure analysis',
+    },
+    recovery: {
+      title: 'Intelligent Recovery Recommendation Engine',
+      subtitle: 'Ranked recovery actions prioritized by criticality, dependencies, and stock',
+    },
+    demo: {
+      title: 'Hackathon Guided Demonstration Mode',
+      subtitle: 'Interactive 9-step walkthrough centered on M-103 Assembly Robot',
     },
     inventory: {
       title: 'Spare-Parts & Stock Intelligence',
@@ -193,6 +213,22 @@ export function App() {
                   onSelectMachine={setSelectedMachineId}
                 />
               )}
+              {activeTab === 'strategy' && (
+                <MaintenanceStrategy
+                  machines={twin.machines}
+                  selectedMachineId={selectedMachineId}
+                  onSelectMachine={setSelectedMachineId}
+                />
+              )}
+              {activeTab === 'scenarios' && <ScenarioComparison machines={twin.machines} />}
+              {activeTab === 'recovery' && (
+                <RecoveryIntelligence
+                  machines={twin.machines}
+                  selectedMachineId={selectedMachineId}
+                  onSelectMachine={setSelectedMachineId}
+                />
+              )}
+              {activeTab === 'demo' && <DemoMode />}
               {activeTab === 'inventory' && <InventoryPanel inventory={inventory} />}
               {activeTab === 'ml' && <MLInsights />}
               {activeTab === 'forecast' && <DemandForecasting />}
