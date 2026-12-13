@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #060c18;
+    color: #e2e8f0;
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+}
+
+.glass-panel {
+  background: linear-gradient(180deg, rgba(19, 32, 57, 0.85) 0%, rgba(12, 21, 39, 0.92) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.14);
+  box-shadow: 0 8px 30px rgba(3, 8, 20, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+@keyframes flowDash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.animate-flow {
+  animation: flowDash 1.4s linear infinite;
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0a1222;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e3256;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2e4b7c;
+}
