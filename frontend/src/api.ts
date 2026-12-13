@@ -5,10 +5,13 @@ import type {
   ForecastsResponse,
   GuidedDemoResponse,
   InventoryItem,
+  InventoryTransaction,
   MLInsightsResponse,
+  MaintenanceRecordItem,
   MaintenanceScheduleResponse,
   MultiSimulationResult,
   RecoveryResponse,
+  SimulationHistoryItem,
   SimulationRequest,
   SimulationResponse,
   StrategyComparisonResponse,
@@ -79,4 +82,25 @@ export const api = {
       }`
     ),
   getGuidedDemo: () => request<GuidedDemoResponse>('/demo/guided'),
+  updateInventoryStock: (part_id: string, stock: number, reason = 'Manual stock adjustment') =>
+    request<InventoryItem>(`/inventory/${encodeURIComponent(part_id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ stock, reason }),
+    }),
+  getInventoryTransactions: () => request<InventoryTransaction[]>('/inventory/transactions'),
+  getSimulationHistory: () => request<SimulationHistoryItem[]>('/simulations/history'),
+  getEvents: () => request<MaintenanceRecordItem[]>('/events'),
+  createMaintenanceRecord: (payload: {
+    machine_id: string;
+    event_type: string;
+    severity: string;
+    description: string;
+    technician: string;
+    status: string;
+    downtime_hours: number;
+  }) =>
+    request<MaintenanceRecordItem>('/maintenance/records', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

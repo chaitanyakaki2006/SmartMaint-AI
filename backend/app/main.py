@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import csv
 import io
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from app.assistant import answer_operations_question
-from app.data import dependencies, inventory, machines, maintenance_events, make_sensor_history
+from app.data import make_sensor_history
+from app.database import Base, SessionLocal, engine, get_db, validate_db_connection
 from app.demo import get_guided_demo_flow
 from app.forecasting import get_all_forecasts
 from app.graph import build_dependency_graph, get_downstream_ids, get_upstream_ids
@@ -23,13 +26,35 @@ from app.models import (
     train_failure_model_with_evaluation,
 )
 from app.recovery import generate_recovery_plan
+from app.repository import (
+    create_maintenance_record,
+    fetch_dependencies,
+    fetch_inventory,
+    fetch_inventory_transactions,
+    fetch_machines,
+    fetch_maintenance_records,
+    fetch_simulation_history,
+    get_db_counts,
+    save_simulation_history,
+    update_part_stock,
+)
+from app.seed import seed_database
 from app.simulator import (
     compare_preventive_vs_reactive,
     simulate_failure,
     simulate_multi_machine_failure,
 )
 
-app = FastAPI(title="SmartMaint AI API", version="0.3.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        seed_database(db)
+    yield
+
+
+app = FastAPI(title="SmartMaint AI API", version="0.4.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -78,14 +103,32 @@ class StrategyRequest(BaseModel):
     reactive_downtime_hours: float = Field(default=8.0, gt=0, le=168)
 
 
-def _enrich_machines():
-    graph = build_dependency_graph(machines, dependencies)
+class StockUpdateRequest(BaseModel):
+    stock: int = Field(..., ge=0, le=10000)
+    reason: str = Field(default="Manual stock adjustment", min_length=2, max_length=160)
+
+
+class MaintenanceRecordCreate(BaseModel):
+    machine_id: str
+    event_type: str = Field(default="Preventive Service", min_length=2, max_length=64)
+    severity: str = Field(default="Info", min_length=2, max_length=32)
+    description: str = Field(..., min_length=3, max_length=500)
+    technician: str = Field(default="Plant Maint Team", min_length=2, max_length=80)
+    status: str = Field(default="Completed", min_length=2, max_length=32)
+    downtime_hours: float = Field(default=0.0, ge=0, le=168)
+
+
+def _enrich_machines(db: Session):
+    machines_list = fetch_machines(db)
+    deps_list = fetch_dependencies(db)
+    inv_list = fetch_inventory(db)
+    graph = build_dependency_graph(machines_list, deps_list)
     enriched = []
-    for m in machines:
+    for m in machines_list:
         features = [[m["temperature"], m["vibration"], m["operating_hours"], m["previous_failures"]]]
         risk = float(failure_model.predict_proba(features)[0][1])
         risk_label = "High" if risk >= 0.65 else "Medium" if risk >= 0.35 else "Low"
-        part = next((p for p in inventory if p["part_id"] == m["part_id"]), None)
+        part = next((p for p in inv_list if p["part_id"] == m["part_id"]), None)
         enriched.append(
             {
                 **m,
@@ -104,19 +147,33 @@ def _enrich_machines():
 
 
 @app.get("/api/health")
-def health():
-    return {"status": "ok", "project": "SmartMaint AI", "phase": 1}
+def health(db: Session = Depends(get_db)):
+    db_status = validate_db_connection(engine)
+    return {
+        "status": "ok",
+        "project": "SmartMaint AI",
+        "phase": 4,
+        "database": db_status,
+    }
+
+
+@app.get("/api/db/status")
+def get_database_status(db: Session = Depends(get_db)):
+    status = validate_db_connection(engine)
+    counts = get_db_counts(db) if status.get("connected") else {}
+    return {**status, "counts": counts}
 
 
 @app.get("/api/machines")
-def get_machines():
-    return _enrich_machines()
+def get_machines(db: Session = Depends(get_db)):
+    return _enrich_machines(db)
 
 
 @app.get("/api/inventory")
-def get_inventory():
+def get_inventory(db: Session = Depends(get_db)):
+    inv_list = fetch_inventory(db)
     enriched_inv = []
-    for p in inventory:
+    for p in inv_list:
         shortage_vs_safety = max(0, p["safety_stock"] - p["stock"])
         status = (
             "Critical Shortage"
@@ -135,27 +192,59 @@ def get_inventory():
     return enriched_inv
 
 
+@app.patch("/api/inventory/{part_id}")
+def patch_inventory_stock(part_id: str, payload: StockUpdateRequest, db: Session = Depends(get_db)):
+    updated = update_part_stock(db, part_id=part_id, new_stock=payload.stock, reason=payload.reason)
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Unknown part_id: {part_id}")
+    return updated
+
+
+@app.get("/api/inventory/transactions")
+def get_inventory_transactions_route(limit: int = 25, db: Session = Depends(get_db)):
+    return fetch_inventory_transactions(db, limit=limit)
+
+
 @app.get("/api/twin")
-def get_digital_twin():
-    enriched_machines = _enrich_machines()
+def get_digital_twin(db: Session = Depends(get_db)):
+    enriched_machines = _enrich_machines(db)
+    deps_list = fetch_dependencies(db)
     lines = sorted(list({m["line"] for m in enriched_machines}))
     return {
         "machines": enriched_machines,
-        "edges": dependencies,
+        "edges": deps_list,
         "lines": lines,
-        "note": "Directed dependency graph with WIP buffer hours; model scores are from synthetic training data.",
+        "note": "Directed dependency graph persisted in MySQL with WIP buffer hours; model scores are from synthetic training data.",
     }
 
 
 @app.get("/api/events")
-def get_events():
-    return maintenance_events
+def get_events(db: Session = Depends(get_db)):
+    return fetch_maintenance_records(db, limit=25)
+
+
+@app.post("/api/maintenance/records")
+def post_maintenance_record(payload: MaintenanceRecordCreate, db: Session = Depends(get_db)):
+    created = create_maintenance_record(
+        db=db,
+        machine_id=payload.machine_id,
+        event_type=payload.event_type,
+        severity=payload.severity,
+        description=payload.description,
+        technician=payload.technician,
+        status=payload.status,
+        downtime_hours=payload.downtime_hours,
+    )
+    if not created:
+        raise HTTPException(status_code=404, detail=f"Unknown machine_id: {payload.machine_id}")
+    return created
 
 
 @app.get("/api/dashboard")
-def get_dashboard():
-    enriched_machines = _enrich_machines()
-    enriched_inv = get_inventory()
+def get_dashboard(db: Session = Depends(get_db)):
+    enriched_machines = _enrich_machines(db)
+    enriched_inv = get_inventory(db)
+    recent_events = fetch_maintenance_records(db, limit=15)
 
     healthy = sum(1 for m in enriched_machines if m["health_status"] == "Healthy")
     warning = sum(1 for m in enriched_machines if m["health_status"] == "Warning")
@@ -198,28 +287,50 @@ def get_dashboard():
         },
         "alerts": critical_alerts,
         "inventory_shortages": low_stock_items,
-        "recent_events": maintenance_events,
-        "disclaimer": "All KPIs and model scores are derived from deterministic synthetic demonstration data.",
+        "recent_events": recent_events,
+        "disclaimer": "All KPIs and model scores are derived from persistent synthetic demonstration data.",
     }
 
 
 @app.post("/api/simulate")
-def simulate(scenario: Scenario):
-    machine = next((m for m in machines if m["machine_id"] == scenario.machine_id), None)
+def simulate(scenario: Scenario, db: Session = Depends(get_db)):
+    machines_list = fetch_machines(db)
+    deps_list = fetch_dependencies(db)
+    inv_list = fetch_inventory(db)
+    machine = next((m for m in machines_list if m["machine_id"] == scenario.machine_id), None)
     if not machine:
         raise HTTPException(status_code=404, detail=f"Unknown machine_id: {scenario.machine_id}")
-    return simulate_failure(
+    result = simulate_failure(
         machine=machine,
-        inventory=inventory,
+        inventory=inv_list,
         failure_day=scenario.failure_day,
         downtime_hours=scenario.downtime_hours,
         stock_override=scenario.stock_override,
+        machines_list=machines_list,
+        edges_list=deps_list,
     )
+    sim_id = save_simulation_history(
+        db=db,
+        simulation_type="single",
+        machine_ids=scenario.machine_id,
+        downtime_hours=scenario.downtime_hours,
+        estimated_units_lost=result["estimated_production_units_lost"],
+        shortage_qty=result["spare_parts_required"]["shortage_qty"],
+        summary_note=result["estimated_recovery_note"],
+    )
+    result["simulation_id"] = sim_id
+    return result
+
+
+@app.get("/api/simulations/history")
+def get_simulations_history(limit: int = 20, db: Session = Depends(get_db)):
+    return fetch_simulation_history(db, limit=limit)
 
 
 @app.get("/api/forecast/{part_id}")
-def forecast(part_id: str):
-    part = next((p for p in inventory if p["part_id"] == part_id), None)
+def forecast(part_id: str, db: Session = Depends(get_db)):
+    inv_list = fetch_inventory(db)
+    part = next((p for p in inv_list if p["part_id"] == part_id), None)
     if not part:
         raise HTTPException(status_code=404, detail=f"Unknown part_id: {part_id}")
     prediction = max(1, int(round(demand_model.predict([[30, 500, 2]])[0])))
@@ -256,8 +367,12 @@ def ask_assistant(payload: AssistantQuery):
 
 
 @app.get("/api/analytics")
-def get_analytics():
-    enriched_machines = _enrich_machines()
+def get_analytics(db: Session = Depends(get_db)):
+    enriched_machines = _enrich_machines(db)
+    machines_list = fetch_machines(db)
+    deps_list = fetch_dependencies(db)
+    inv_list = fetch_inventory(db)
+    events_list = fetch_maintenance_records(db, limit=50)
     forecasts = get_all_forecasts()
     schedule_data = compute_maintenance_schedule(failure_model)
 
@@ -268,8 +383,8 @@ def get_analytics():
     ]
 
     production_loss_analysis = []
-    for m in machines:
-        sim = simulate_failure(m, inventory, failure_day=1, downtime_hours=8.0)
+    for m in machines_list:
+        sim = simulate_failure(m, inv_list, failure_day=1, downtime_hours=8.0, machines_list=machines_list, edges_list=deps_list)
         production_loss_analysis.append(
             {
                 "machine_id": m["machine_id"],
@@ -286,7 +401,7 @@ def get_analytics():
             "name": item["name"],
             "historical_30d": item["total_30d_historical"],
             "forecast_30d": item["forecast_30d"],
-            "current_stock": item["current_stock"],
+            "current_stock": next((p["stock"] for p in inv_list if p["part_id"] == item["part_id"]), item["current_stock"]),
             "reorder_point": item["reorder_point"],
         }
         for item in forecasts["items"]
@@ -298,22 +413,22 @@ def get_analytics():
         "parts_consumption": parts_consumption_summary,
         "production_loss_analysis": production_loss_analysis,
         "maintenance_performance": {
-            "events_logged": len(maintenance_events),
+            "events_logged": len(events_list),
             "scheduled_hours": schedule_data["summary"]["total_estimated_hours"],
             "weekly_capacity_hours": schedule_data["summary"]["weekly_technician_capacity_hours"],
             "immediate_tasks": schedule_data["summary"]["immediate_count"],
         },
-        "note": "Analytics combine synthetic 14-day sensor trends, 60-day consumption history, and 8h reference outage simulations.",
+        "note": "Analytics combine MySQL-persisted machine/inventory/event data with synthetic 14-day sensor trends and 8h reference outage simulations.",
     }
 
 
 @app.get("/api/reports/export/{report_type}")
-def export_report_csv(report_type: str):
+def export_report_csv(report_type: str, db: Session = Depends(get_db)):
     output = io.StringIO()
     writer = csv.writer(output)
 
     if report_type == "machines":
-        rows = _enrich_machines()
+        rows = _enrich_machines(db)
         writer.writerow(["machine_id", "name", "line", "stage", "temperature_c", "vibration_mms", "operating_hours", "failure_risk", "risk_label", "criticality"])
         for r in rows:
             writer.writerow([r["machine_id"], r["name"], r["line"], r["stage"], r["temperature"], r["vibration"], r["operating_hours"], r["failure_risk"], r["risk_label"], r["criticality"]])
@@ -339,21 +454,39 @@ def export_report_csv(report_type: str):
 
 
 @app.post("/api/simulate/multi")
-def simulate_multi(payload: MultiScenarioRequest):
-    known_ids = {m["machine_id"] for m in machines}
+def simulate_multi(payload: MultiScenarioRequest, db: Session = Depends(get_db)):
+    machines_list = fetch_machines(db)
+    deps_list = fetch_dependencies(db)
+    inv_list = fetch_inventory(db)
+    known_ids = {m["machine_id"] for m in machines_list}
     for f in payload.failures:
         if f.machine_id not in known_ids:
             raise HTTPException(status_code=404, detail=f"Unknown machine_id: {f.machine_id}")
-    return simulate_multi_machine_failure(
+    res = simulate_multi_machine_failure(
         failures=[f.model_dump() for f in payload.failures],
-        inventory=inventory,
+        inventory=inv_list,
         stock_overrides=payload.stock_overrides,
+        machines_list=machines_list,
+        edges_list=deps_list,
     )
+    save_simulation_history(
+        db=db,
+        simulation_type="multi",
+        machine_ids=", ".join(res["failed_machine_ids"]),
+        downtime_hours=res["max_direct_downtime_hours"],
+        estimated_units_lost=res["total_units_lost"],
+        shortage_qty=res["total_part_shortage"],
+        summary_note=f"Simultaneous outage across {', '.join(res['failed_machine_ids'])} affecting {len(res['disrupted_machines'])} machine(s).",
+    )
+    return res
 
 
 @app.post("/api/scenarios/compare")
-def compare_what_if_scenarios(payload: CompareScenariosRequest):
-    known_ids = {m["machine_id"] for m in machines}
+def compare_what_if_scenarios(payload: CompareScenariosRequest, db: Session = Depends(get_db)):
+    machines_list = fetch_machines(db)
+    deps_list = fetch_dependencies(db)
+    inv_list = fetch_inventory(db)
+    known_ids = {m["machine_id"] for m in machines_list}
     results = []
     for sc in payload.scenarios:
         for f in sc.failures:
@@ -361,8 +494,10 @@ def compare_what_if_scenarios(payload: CompareScenariosRequest):
                 raise HTTPException(status_code=404, detail=f"Unknown machine_id: {f.machine_id}")
         sim = simulate_multi_machine_failure(
             failures=[f.model_dump() for f in sc.failures],
-            inventory=inventory,
+            inventory=inv_list,
             stock_overrides=sc.stock_overrides,
+            machines_list=machines_list,
+            edges_list=deps_list,
         )
         results.append({"name": sc.name, **sim})
     return {
@@ -372,24 +507,42 @@ def compare_what_if_scenarios(payload: CompareScenariosRequest):
 
 
 @app.post("/api/strategy/compare")
-def compare_maintenance_strategy(payload: StrategyRequest):
-    machine = next((m for m in machines if m["machine_id"] == payload.machine_id), None)
+def compare_maintenance_strategy(payload: StrategyRequest, db: Session = Depends(get_db)):
+    machines_list = fetch_machines(db)
+    inv_list = fetch_inventory(db)
+    machine = next((m for m in machines_list if m["machine_id"] == payload.machine_id), None)
     if not machine:
         raise HTTPException(status_code=404, detail=f"Unknown machine_id: {payload.machine_id}")
-    return compare_preventive_vs_reactive(
+    res = compare_preventive_vs_reactive(
         machine=machine,
-        inventory=inventory,
+        inventory=inv_list,
         reactive_downtime_hours=payload.reactive_downtime_hours,
     )
+    save_simulation_history(
+        db=db,
+        simulation_type="strategy",
+        machine_ids=payload.machine_id,
+        downtime_hours=payload.reactive_downtime_hours,
+        estimated_units_lost=res["reactive"]["estimated_units_lost"],
+        shortage_qty=res["reactive"]["parts_shortage"],
+        estimated_cost_savings_usd=res["comparison"]["estimated_cost_savings_usd"],
+        summary_note=f"Preventive vs Reactive on {payload.machine_id}: est. savings ${res['comparison']['estimated_cost_savings_usd']}.",
+    )
+    return res
 
 
 @app.get("/api/recovery/recommendations")
-def get_recovery_recommendations(machine_id: Optional[str] = None, downtime_hours: float = 8.0):
-    if machine_id is not None and not any(m["machine_id"] == machine_id for m in machines):
+def get_recovery_recommendations(
+    machine_id: Optional[str] = None,
+    downtime_hours: float = 8.0,
+    db: Session = Depends(get_db),
+):
+    machines_list = fetch_machines(db)
+    if machine_id is not None and not any(m["machine_id"] == machine_id for m in machines_list):
         raise HTTPException(status_code=404, detail=f"Unknown machine_id: {machine_id}")
     return generate_recovery_plan(failure_model, target_machine_id=machine_id, downtime_hours=downtime_hours)
 
 
 @app.get("/api/demo/guided")
-def get_guided_demo():
-    return get_guided_demo_flow(failure_model, _enrich_machines)
+def get_guided_demo(db: Session = Depends(get_db)):
+    return get_guided_demo_flow(failure_model, lambda: _enrich_machines(db))

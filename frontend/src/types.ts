@@ -405,3 +405,39 @@ export interface GuidedDemoResponse {
   steps: DemoStep[];
   note: string;
 }
+
+export interface InventoryTransaction {
+  id: number;
+  part_id: string;
+  delta_qty: number;
+  previous_stock: number;
+  new_stock: number;
+  reason: string;
+  reference_id: string | null;
+  created_at: string;
+}
+
+export interface SimulationHistoryItem {
+  id: number;
+  simulation_type: string;
+  machine_ids: string;
+  downtime_hours: number;
+  estimated_units_lost: number;
+  shortage_qty: number;
+  estimated_cost_savings_usd: number | null;
+  summary_note: string;
+  created_at: string;
+}
+
+export interface MaintenanceRecordItem {
+  event_id: string;
+  timestamp: string;
+  machine_id: string;
+  machine_name: string;
+  event_type: string;
+  severity: string;
+  description: string;
+  technician: string;
+  status?: string;
+  downtime_hours?: number;
+}

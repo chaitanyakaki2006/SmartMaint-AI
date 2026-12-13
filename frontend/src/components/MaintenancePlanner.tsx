@@ -1,20 +1,48 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarClock, CheckCircle2, UserCheck, Wrench } from 'lucide-react';
+import { CalendarClock, CheckCircle2, History, UserCheck, Wrench } from 'lucide-react';
 import { api } from '../api';
-import type { MaintenanceScheduleResponse } from '../types';
+import type { MaintenanceRecordItem, MaintenanceScheduleResponse, MaintenanceTask } from '../types';
 
 export const MaintenancePlanner: React.FC = () => {
   const [data, setData] = useState<MaintenanceScheduleResponse | null>(null);
+  const [records, setRecords] = useState<MaintenanceRecordItem[]>([]);
+  const [loggingId, setLoggingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    api
-      .getMaintenanceSchedule()
-      .then(setData)
+  const loadData = () => {
+    Promise.all([api.getMaintenanceSchedule(), api.getEvents()])
+      .then(([sched, evts]) => {
+        setData(sched);
+        setRecords(evts);
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load schedule'))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadData();
   }, []);
+
+  async function handleLogCompletion(task: MaintenanceTask) {
+    setLoggingId(task.machine_id);
+    try {
+      await api.createMaintenanceRecord({
+        machine_id: task.machine_id,
+        event_type: 'Preventive Service',
+        severity: 'Info',
+        description: `Completed ${task.priority_tier} maintenance task (${task.part_id} checked, ${task.estimated_repair_hours}h window).`,
+        technician: task.assigned_technician,
+        status: 'Completed',
+        downtime_hours: task.estimated_repair_hours,
+      });
+      loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to record maintenance');
+    } finally {
+      setLoggingId(null);
+    }
+  }
 
   if (loading) {
     return <div className="glass-panel rounded-2xl p-8 text-sm text-slate-400">Computing explainable maintenance priority schedule...</div>;
@@ -143,12 +171,49 @@ export const MaintenancePlanner: React.FC = () => {
                       <span className="font-mono text-cyan-300">+{v}</span>
                     </div>
                   ))}
+                  <button
+                    type="button"
+                    disabled={loggingId === task.machine_id}
+                    onClick={() => handleLogCompletion(task)}
+                    className="mt-2 w-full py-2 px-3 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/35 font-medium transition disabled:opacity-50"
+                  >
+                    {loggingId === task.machine_id ? 'Saving to MySQL...' : 'Log Completed Maintenance'}
+                  </button>
                 </div>
               </div>
             </article>
           );
         })}
       </section>
+
+      {/* Persisted Maintenance History */}
+      {records.length > 0 && (
+        <section className="glass-panel rounded-2xl p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <History className="h-4 w-4 text-cyan-400" />
+            <h2 className="text-base font-semibold text-white">
+              Persisted Maintenance Records (MySQL)
+            </h2>
+          </div>
+          <div className="divide-y divide-slate-800/80 text-xs">
+            {records.slice(0, 8).map((rec) => (
+              <div
+                key={rec.event_id}
+                className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              >
+                <div>
+                  <span className="font-mono text-cyan-300 mr-2">{rec.event_id}</span>
+                  <span className="font-mono text-slate-200 mr-2">{rec.machine_id}</span>
+                  <span className="text-slate-300">{rec.description}</span>
+                </div>
+                <div className="font-mono text-slate-400 shrink-0">
+                  {rec.technician} · {rec.status ?? rec.severity} · {rec.timestamp}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 };

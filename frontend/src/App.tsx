@@ -229,7 +229,12 @@ export function App() {
                 />
               )}
               {activeTab === 'demo' && <DemoMode />}
-              {activeTab === 'inventory' && <InventoryPanel inventory={inventory} />}
+              {activeTab === 'inventory' && (
+                <InventoryPanel
+                  inventory={inventory}
+                  onInventoryUpdated={() => loadAllData(true)}
+                />
+              )}
               {activeTab === 'ml' && <MLInsights />}
               {activeTab === 'forecast' && <DemandForecasting />}
               {activeTab === 'maintenance' && <MaintenancePlanner />}

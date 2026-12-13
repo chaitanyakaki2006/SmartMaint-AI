@@ -14,12 +14,13 @@ import {
   CheckCircle2,
   FlaskConical,
   GitFork,
+  History,
   PackageCheck,
   Play,
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../api';
-import type { Machine, SimulationResponse } from '../types';
+import type { Machine, SimulationHistoryItem, SimulationResponse } from '../types';
 
 interface WhatIfSimulatorProps {
   machines: Machine[];
@@ -39,8 +40,20 @@ export const WhatIfSimulator: React.FC<WhatIfSimulatorProps> = ({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [result, setResult] = useState<SimulationResponse | null>(null);
+  const [history, setHistory] = useState<SimulationHistoryItem[]>([]);
 
   const selectedMachine = machines.find((m) => m.machine_id === selectedMachineId);
+
+  const loadHistory = () => {
+    api
+      .getSimulationHistory()
+      .then(setHistory)
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadHistory();
+  }, []);
 
   useEffect(() => {
     if (selectedMachine?.required_part && !useStockOverride) {
@@ -60,6 +73,7 @@ export const WhatIfSimulator: React.FC<WhatIfSimulatorProps> = ({
         stock_override: useStockOverride ? Number(stockOverride) : null,
       });
       setResult(response);
+      loadHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Simulation failed.');
     } finally {
@@ -464,6 +478,37 @@ export const WhatIfSimulator: React.FC<WhatIfSimulatorProps> = ({
             </section>
           </div>
         </div>
+      )}
+
+      {/* Persisted Simulation History */}
+      {history.length > 0 && (
+        <section className="glass-panel rounded-2xl p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <History className="h-4 w-4 text-cyan-400" />
+            <h3 className="text-base font-semibold text-white">
+              Persisted Simulation History (MySQL)
+            </h3>
+          </div>
+          <div className="divide-y divide-slate-800/80 text-xs">
+            {history.slice(0, 6).map((item) => (
+              <div
+                key={item.id}
+                className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              >
+                <div>
+                  <span className="font-mono uppercase px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 mr-2">
+                    {item.simulation_type}
+                  </span>
+                  <span className="font-mono text-cyan-300 mr-2">{item.machine_ids}</span>
+                  <span className="text-slate-300">{item.summary_note}</span>
+                </div>
+                <div className="font-mono text-slate-400 shrink-0">
+                  -{item.estimated_units_lost}u · {item.downtime_hours}h · {item.created_at}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );
